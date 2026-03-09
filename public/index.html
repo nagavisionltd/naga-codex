@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Soul Shard of Eldoria</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --text: #f8fafc;
+      --accent: #60a5fa;
+      --gold: #facc15;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #1e293b, var(--bg));
+      color: var(--text);
+      font-family: "Trebuchet MS", Verdana, sans-serif;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 1rem;
+    }
+
+    .game-shell {
+      width: min(960px, 100%);
+      background: rgba(2, 6, 23, 0.85);
+      border: 2px solid #334155;
+      border-radius: 14px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+      padding: 1rem;
+    }
+
+    h1 {
+      margin: 0 0 0.75rem;
+      font-size: clamp(1.2rem, 2vw, 1.8rem);
+      color: #bfdbfe;
+      letter-spacing: 0.05em;
+    }
+
+    .stage {
+      display: grid;
+      gap: 0.8rem;
+      grid-template-columns: 1fr;
+    }
+
+    canvas {
+      width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+      border: 2px solid #475569;
+      border-radius: 10px;
+      background: #0b1020;
+    }
+
+    .hud {
+      background: var(--panel);
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 0.75rem;
+      font-size: 0.95rem;
+      line-height: 1.4;
+    }
+
+    .hud p {
+      margin: 0.3rem 0;
+    }
+
+    .pill {
+      display: inline-block;
+      border: 1px solid #64748b;
+      border-radius: 999px;
+      padding: 0.1rem 0.5rem;
+      margin-right: 0.35rem;
+      font-size: 0.8rem;
+      background: #1e293b;
+    }
+
+    .highlight {
+      color: var(--gold);
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <main class="game-shell">
+    <h1>🗡️ Soul Shard of Eldoria</h1>
+    <div class="stage">
+      <canvas id="game" width="768" height="512" aria-label="Top-down Zelda-inspired game"></canvas>
+      <section class="hud">
+        <p><span class="pill">Move</span> WASD / Arrow Keys</p>
+        <p><span class="pill">Interact</span> Space / Enter</p>
+        <p id="status">Status: Awakening...</p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+
+    const keys = new Set();
+    let scene = "intro";
+
+    const hero = {
+      x: 100,
+      y: 260,
+      w: 20,
+      h: 24,
+      speed: 2.4,
+      dir: "down",
+      color: "#3b82f6"
+    };
+
+    const world = {
+      width: canvas.width,
+      height: canvas.height,
+      town: { x: 35, y: 60, w: 180, h: 135 },
+      shrine: { x: 280, y: 48, w: 220, h: 140 },
+      dungeon: { x: 560, y: 270, w: 165, h: 165 },
+      chest: { x: 637, y: 338, w: 26, h: 20, opened: false }
+    };
+
+    const introLines = [
+      "In the kingdom of Eldoria, the Goddess Seal weakens...",
+      "A dark rift opens beneath the old dungeon ruins.",
+      "Young hero Kael, seek the Goddess Shrine and recover the Soul Shard.",
+      "Only then can the light return to the valley."
+    ];
+
+    let introIndex = 0;
+    let dialog = "Press Space to begin your quest.";
+    let nearTarget = null;
+    let shardCollected = false;
+    let questStage = 0; // 0 intro,1 visit shrine,2 talk town,3 collect shard,4 return shrine
+
+    const intersects = (a, b) => (
+      a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y
+    );
+
+    function rectWithPadding(rect, pad) {
+      return {
+        x: rect.x - pad,
+        y: rect.y - pad,
+        w: rect.w + pad * 2,
+        h: rect.h + pad * 2
+      };
+    }
+
+    function updateStatus() {
+      const stageText = [
+        "Find the Goddess Shrine.",
+        "Speak to the Elder in town.",
+        "Enter the dungeon and find the Soul Shard.",
+        "Return the Soul Shard to the Goddess Shrine.",
+        "The valley is saved. You are the Hero of Eldoria!"
+      ];
+      statusEl.innerHTML = `Status: <span class="highlight">${stageText[questStage]}</span>`;
+    }
+
+    function clampHero() {
+      hero.x = Math.max(0, Math.min(world.width - hero.w, hero.x));
+      hero.y = Math.max(0, Math.min(world.height - hero.h, hero.y));
+    }
+
+    function moveHero() {
+      if (scene !== "play") return;
+      let dx = 0, dy = 0;
+      if (keys.has("arrowleft") || keys.has("a")) { dx -= hero.speed; hero.dir = "left"; }
+      if (keys.has("arrowright") || keys.has("d")) { dx += hero.speed; hero.dir = "right"; }
+      if (keys.has("arrowup") || keys.has("w")) { dy -= hero.speed; hero.dir = "up"; }
+      if (keys.has("arrowdown") || keys.has("s")) { dy += hero.speed; hero.dir = "down"; }
+
+      hero.x += dx;
+      hero.y += dy;
+      clampHero();
+
+      nearTarget = null;
+      if (intersects(hero, rectWithPadding(world.shrine, 14))) nearTarget = "shrine";
+      if (intersects(hero, rectWithPadding(world.town, 14))) nearTarget = "town";
+      if (intersects(hero, rectWithPadding(world.dungeon, 12))) nearTarget = "dungeon";
+      if (!world.chest.opened && intersects(hero, rectWithPadding(world.chest, 16))) nearTarget = "chest";
+
+      if (!nearTarget) dialog = "Explore the valley. Follow your quest status below.";
+    }
+
+    function interact() {
+      if (scene === "intro") {
+        if (introIndex < introLines.length) {
+          dialog = introLines[introIndex++];
+        } else {
+          scene = "play";
+          questStage = 0;
+          updateStatus();
+          dialog = "Your journey begins. Seek the Goddess Shrine to the north.";
+        }
+        return;
+      }
+
+      switch (nearTarget) {
+        case "shrine":
+          if (questStage === 0) {
+            dialog = "Shrine Oracle: 'The Soul Shard lies in the dungeon. Ask the Elder in town for the path.'";
+            questStage = 1;
+            updateStatus();
+          } else if (questStage === 3 && shardCollected) {
+            dialog = "Shrine Oracle: 'You restored the Soul Shard! The sacred light returns!'";
+            questStage = 4;
+            updateStatus();
+          } else {
+            dialog = "Shrine Oracle hums with divine energy.";
+          }
+          break;
+        case "town":
+          if (questStage === 1) {
+            dialog = "Town Elder: 'The dungeon gate in the east opens only for the brave. Take this blessing.'";
+            questStage = 2;
+            updateStatus();
+          } else {
+            dialog = "Villagers cheer: 'Kael, save us from the shadow!'";
+          }
+          break;
+        case "dungeon":
+          if (questStage < 2) {
+            dialog = "A mystical barrier blocks the dungeon. The Elder may know more.";
+          } else if (!world.chest.opened) {
+            dialog = "Inside the dungeon, an ancient chest glimmers in the dark...";
+          } else {
+            dialog = "The dungeon grows silent now that the relic is gone.";
+          }
+          break;
+        case "chest":
+          if (!world.chest.opened && questStage >= 2) {
+            world.chest.opened = true;
+            shardCollected = true;
+            questStage = 3;
+            updateStatus();
+            dialog = "You obtained the Goddess Soul Shard! Return it to the Shrine.";
+          } else if (!world.chest.opened) {
+            dialog = "The chest will not open. A blessing is required.";
+          }
+          break;
+        default:
+          dialog = "The wind carries whispers of legend across Eldoria.";
+      }
+    }
+
+    function drawWorld() {
+      // Field
+      ctx.fillStyle = "#166534";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Paths
+      ctx.fillStyle = "#c2b280";
+      ctx.fillRect(100, 200, 560, 42);
+      ctx.fillRect(370, 110, 42, 300);
+
+      // Town
+      drawZone(world.town, "#92400e", "Town");
+      ctx.fillStyle = "#fef3c7";
+      ctx.fillRect(world.town.x + 20, world.town.y + 30, 50, 35);
+      ctx.fillRect(world.town.x + 95, world.town.y + 62, 65, 45);
+
+      // Shrine
+      drawZone(world.shrine, "#475569", "Goddess Shrine");
+      ctx.fillStyle = "#93c5fd";
+      ctx.beginPath();
+      ctx.arc(world.shrine.x + world.shrine.w / 2, world.shrine.y + 75, 20, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dungeon
+      drawZone(world.dungeon, "#1f2937", "Dungeon");
+      ctx.fillStyle = "#374151";
+      for (let i = 0; i < 6; i++) {
+        ctx.fillRect(world.dungeon.x + 10 + i * 25, world.dungeon.y + 12, 18, 14);
+      }
+
+      // Chest
+      if (!world.chest.opened) {
+        ctx.fillStyle = "#b45309";
+        ctx.fillRect(world.chest.x, world.chest.y, world.chest.w, world.chest.h);
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(world.chest.x + 10, world.chest.y + 6, 6, 8);
+      } else {
+        ctx.fillStyle = "#78350f";
+        ctx.fillRect(world.chest.x, world.chest.y + 10, world.chest.w, 10);
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.moveTo(world.chest.x + 13, world.chest.y - 8);
+        ctx.lineTo(world.chest.x + 21, world.chest.y + 8);
+        ctx.lineTo(world.chest.x + 5, world.chest.y + 8);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    function drawZone(zone, color, label) {
+      ctx.fillStyle = color;
+      ctx.fillRect(zone.x, zone.y, zone.w, zone.h);
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(zone.x, zone.y, zone.w, zone.h);
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "15px Trebuchet MS";
+      ctx.fillText(label, zone.x + 10, zone.y + 24);
+    }
+
+    function drawHero() {
+      ctx.fillStyle = hero.color;
+      ctx.fillRect(hero.x, hero.y, hero.w, hero.h);
+      ctx.fillStyle = "#1e3a8a";
+      if (hero.dir === "up") ctx.fillRect(hero.x + 8, hero.y - 4, 4, 6);
+      if (hero.dir === "down") ctx.fillRect(hero.x + 8, hero.y + hero.h - 2, 4, 6);
+      if (hero.dir === "left") ctx.fillRect(hero.x - 4, hero.y + 8, 6, 4);
+      if (hero.dir === "right") ctx.fillRect(hero.x + hero.w - 2, hero.y + 8, 6, 4);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(hero.x + 5, hero.y + 5, 3, 3);
+      ctx.fillRect(hero.x + 12, hero.y + 5, 3, 3);
+    }
+
+    function drawDialog() {
+      ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
+      ctx.fillRect(20, canvas.height - 120, canvas.width - 40, 95);
+      ctx.strokeStyle = "#93c5fd";
+      ctx.strokeRect(20, canvas.height - 120, canvas.width - 40, 95);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "18px Trebuchet MS";
+      wrapText(dialog, 35, canvas.height - 90, canvas.width - 70, 24);
+
+      if (scene === "intro") {
+        ctx.fillStyle = "#facc15";
+        ctx.font = "14px Trebuchet MS";
+        ctx.fillText("Press Space / Enter to continue", 35, canvas.height - 35);
+      }
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const words = text.split(" ");
+      let line = "";
+      for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + " ";
+        if (ctx.measureText(testLine).width > maxWidth && n > 0) {
+          ctx.fillText(line, x, y);
+          line = words[n] + " ";
+          y += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line, x, y);
+    }
+
+    function frame() {
+      moveHero();
+      drawWorld();
+      drawHero();
+      drawDialog();
+      requestAnimationFrame(frame);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      const key = e.key.toLowerCase();
+      keys.add(key);
+      if (key === " " || key === "enter") {
+        e.preventDefault();
+        interact();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys.delete(e.key.toLowerCase());
+    });
+
+    updateStatus();
+    frame();
+  </script>
+</body>
+</html>
